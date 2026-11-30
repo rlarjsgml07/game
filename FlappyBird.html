@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Flappy Bird</title>
+
+    <style>
+        body {
+            text-align: center;
+            font-family: Arial, sans-serif;
+        }
+
+        canvas {
+            border: 2px solid black;
+            background: skyblue;
+        }
+    </style>
+</head>
+
+<body>
+    <h1>Flappy Bird</h1>
+    <p>점수: <span id="score">0</span> | 최고 기록 : <span id="highScore">0</span></p>
+    <p>조작: Space 키 또는 마우스 클릭 <button id="restartBtn" onclick="restart(); this.blur();">다시 시작</button></p>
+    <canvas id="gameCanvas" width="400" height="500"></canvas>
+
+    <script>
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+        const scoreText = document.getElementById("score");
+        const highScoreText = document.getElementById("highScore");
+
+        // 기존 최고 기록 초기화 후 불러오기
+        function loadHighScore() {
+            try {
+                if (!localStorage.getItem("flappyHighScoreResetDone")) {
+                    localStorage.removeItem("flappyHighScore");
+                    localStorage.setItem("flappyHighScoreResetDone", "true");
+                }
+                return Number(localStorage.getItem("flappyHighScore")) || 0;
+            } catch (e) {
+                return 0;
+            }
+        }
+
+        function saveHighScore(newScore) {
+            try {
+                localStorage.setItem("flappyHighScore", newScore);
+            } catch (e) {
+                // 로컬 스토리지 접근 제한 환경 예외 처리
+            }
+        }
+
+        let score = 0;
+        let highScore = loadHighScore();
+        highScoreText.textContent = highScore;
+        let gameOver = false;
+
+        // 추가 기능 설정값 (코인 보너스 점수)
+        const coinBonus = 3;
+
+        // 좌우반전 상태 변수
+        let isMirrored = false;
+        let mirrorScale = 1; // 1: 정상, -1: 좌우반전 (부드러운 전환용)
+
+        const bird = {
+            x: 80,
+            y: 250,
+            radius: 15,
+            velocity: 0,
+            gravity: 0.3,
+            jumpPower: -8,
+            gravityDirection: 1
+        };
+
+        function drawBird() {
+            ctx.beginPath();
+            ctx.arc(bird.x, bird.y, bird.radius, 0, Math.PI * 2);
+            ctx.fillStyle = "yellow";
+            ctx.fill();
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = "black";
+            ctx.stroke();
+
+            // 눈 그리기 (중력 방향 반영)
+            ctx.fillStyle = "black";
+            ctx.beginPath();
+            const eyeY = bird.gravityDirection === 1 ? bird.y - 5 : bird.y + 5;
+            ctx.arc(bird.x + 5, eyeY, 3, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        function moveBird() {
+            bird.velocity += bird.gravity * bird.gravityDirection;
+            bird.y += bird.velocity;
+
+            if (bird.y - bird.radius < 0 || bird.y + bird.radius > canvas.height) {
+                endGame();
+            }
+        }
+
+        function jump() {
+            if (gameOver || countdown > 0) return;
+            bird.velocity = bird.jumpPower * bird.gravityDirection;
+        }
+
+        document.addEventListener("keydown", function (event) {
+            if (event.code === "Space") {
+                event.preventDefault();
+                jump();
+            }
+        });
+
+        document.addEventListener("click", function (event) {
+            if (event.target.tagName !== "BUTTON") {
+                jump();
+            }
+        });
+
+        function restart() {
+            if (!gameOver) return;
+
+            bird.y = 250;
+            bird.velocity = 0;
+            bird.gravityDirection = 1;
+
+            // 좌우반전 상태 초기화
+            isMirrored = false;
+            mirrorScale = 1;
+
+            pipes.length = 0;
+            score = 0;
+            scoreText.textContent = 0;
+
+            gameOver = false;
+            startCountdown();
+            gameLoop();
+        }
+
+        let countdown = 3;
+        let timer = null;
+
+        function startCountdown() {
+            countdown = 3;
+            if (timer) clearInterval(timer);
+            timer = setInterval(function () {
+                countdown--;
+                if (countdown <= 0) clearInterval(timer);
+            }, 1000);
+        }
+
+        const pipes = [];
+        const pipeWidth = 60;
+        const pipeGap = 140;
+        let pipeSpeed = 3;
+
+        function createPipe() {
+            if (countdown > 0 || gameOver) return;
+            const topHeight = Math.random() * 220 + 50;
+
+            let portal = null;
+            let coin = null;
+
+            if (Math.random() < 0.5) {
+                // 60% 확률로 좌우반전 포탈(주황/파랑), 40% 확률로 중력반전 포탈(노랑/하늘) 생성
+                if (Math.random() < 0.6) {
+                    const portalType = !isMirrored ? "mirror" : "unmirror";
+                    portal = {
+                        x: canvas.width + pipeWidth / 2,
+                        y: topHeight + pipeGap / 2,
+                        radiusX: 16,
+                        radiusY: 36,
+                        type: portalType,
+                        used: false
+                    };
+                } else {
+                    const portalType = bird.gravityDirection === 1 ? "invert" : "normal";
+                    portal = {
+                        x: canvas.width + pipeWidth / 2,
+                        y: topHeight + pipeGap / 2,
+                        radiusX: 10,
+                        radiusY: 32,
+                        type: portalType,
+                        used: false
+                    };
+                }
+            } else if (Math.random() < 0.6) {
+                // 포탈이 없는 파이프 중앙에 황금 코인 생성
+                coin = {
+                    x: canvas.width + pipeWidth / 2,
+                    y: topHeight + pipeGap / 2,
+                    radius: 10,
+                    collected: false
+                };
+            }
+
+            pipes.push({
+                x: canvas.width,
+                topHeight: topHeight,
+                bottomY: topHeight + pipeGap,
+                passed: false,
+                portal: portal,
+                coin: coin
+            });
+        }
+
+        // 황금 코인 그리기 함수
+        function drawCoin(c) {
+            ctx.save();
+
+            // 코인 외곽 원
+            ctx.beginPath();
+            ctx.arc(c.x, c.y, c.radius, 0, Math.PI * 2);
+            ctx.fillStyle = "#FFD700";
+            ctx.fill();
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = "#B8860B";
+            ctx.stroke();
+
+            // 코인 내부 광택 테두리
+            ctx.beginPath();
+            ctx.arc(c.x, c.y, c.radius - 4, 0, Math.PI * 2);
+            ctx.strokeStyle = "#FFF8DC";
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+
+            ctx.restore();
+        }
+
+        // 중력 반전 타원 포탈 그리기 함수
+        function drawGravityPortal(p) {
+            ctx.save();
+
+            const x = p.x;
+            const y = p.y;
+            const rx = p.radiusX;
+            const ry = p.radiusY;
+
+            const mainColor = p.type === "invert" ? "#FFE600" : "#00D9FF";
+            const glowColor = p.type === "invert" ? "rgba(255, 230, 0, 0.6)" : "rgba(0, 217, 255, 0.6)";
+
+            ctx.fillStyle = "#000000";
+            const teeth = 9;
+            for (let i = 0; i < teeth; i++) {
+                const angle = -Math.PI / 2 + (Math.PI / (teeth - 1)) * i;
+                const px = x + rx * Math.cos(angle);
+                const py = y + ry * Math.sin(angle);
+                ctx.fillRect(px, py - 3, 9, 6);
+            }
+
+            ctx.shadowColor = glowColor;
+            ctx.shadowBlur = 12;
+
+            ctx.beginPath();
+            ctx.ellipse(x, y, rx + 4, ry + 4, 0, 0, Math.PI * 2);
+            ctx.fillStyle = "#FFFFFF";
+            ctx.fill();
+
+            ctx.beginPath();
+            ctx.ellipse(x, y, rx + 2, ry + 2, 0, 0, Math.PI * 2);
+            ctx.fillStyle = mainColor;
+            ctx.fill();
+
+            ctx.beginPath();
+            ctx.ellipse(x, y, rx - 4, ry - 4, 0, 0, Math.PI * 2);
+            ctx.fillStyle = "skyblue";
+            ctx.fill();
+
+            ctx.restore();
+        }
+
+        // 3중 호 + 발광 구체 좌우반전 포탈 그리기 함수
+        function drawMirrorPortal(p) {
+            ctx.save();
+
+            const isOrange = p.type === "mirror";
+            const topColor = isOrange ? "#FFE033" : "#5CEEFF";
+            const bottomColor = isOrange ? "#FF6200" : "#0099CC";
+            const orbColor = isOrange ? "#FF9E00" : "#00E5FF";
+            const glowColor = isOrange ? "rgba(255, 140, 0, 0.85)" : "rgba(0, 229, 255, 0.85)";
+
+            const arcs = [
+                { offsetX: -10, rx: 11, ry: 31, lineWidth: 5.5 },
+                { offsetX: -1,  rx: 9,  ry: 24, lineWidth: 5.0 },
+                { offsetX: 7,   rx: 7,  ry: 17, lineWidth: 4.5 }
+            ];
+
+            // 가장 오른쪽(안쪽) 호 우측의 검은색 톱니 블록 패턴
+            const innerArc = arcs[2];
+            const innerCenterX = p.x + innerArc.offsetX;
+            const teethCount = 7;
+            ctx.fillStyle = "#000000";
+            for (let i = 0; i < teethCount; i++) {
+                const t = -0.78 + (1.56 / (teethCount - 1)) * i;
+                const tx = innerCenterX + (innerArc.rx + 1) * Math.cos(t);
+                const ty = p.y + innerArc.ry * Math.sin(t);
+                ctx.fillRect(tx, ty - 2.2, 6, 4.4);
+            }
+
+            // 3개의 곡선 호 및 상·하단 발광 구체 렌더링
+            arcs.forEach((arc) => {
+                const cx = p.x + arc.offsetX;
+                const cy = p.y;
+                const startAngle = -Math.PI * 0.44;
+                const endAngle = Math.PI * 0.44;
+
+                const topTipX = cx + arc.rx * Math.cos(startAngle);
+                const topTipY = cy + arc.ry * Math.sin(startAngle);
+                const botTipX = cx + arc.rx * Math.cos(endAngle);
+                const botTipY = cy + arc.ry * Math.sin(endAngle);
+
+                const grad = ctx.createLinearGradient(cx, cy - arc.ry, cx, cy + arc.ry);
+                grad.addColorStop(0, topColor);
+                grad.addColorStop(1, bottomColor);
+
+                // 우측 검은색 입체 그림자 테두리
+                ctx.beginPath();
+                ctx.ellipse(cx + 1.5, cy, arc.rx, arc.ry, 0, startAngle, endAngle);
+                ctx.strokeStyle = "#111111";
+                ctx.lineWidth = arc.lineWidth + 2;
+                ctx.lineCap = "round";
+                ctx.stroke();
+
+                // 좌측 흰색 하이라이트 테두리
+                ctx.beginPath();
+                ctx.ellipse(cx - 1, cy, arc.rx, arc.ry, 0, startAngle, endAngle);
+                ctx.strokeStyle = "#FFFFFF";
+                ctx.lineWidth = arc.lineWidth + 0.5;
+                ctx.lineCap = "round";
+                ctx.stroke();
+
+                // 메인 컬러 호
+                ctx.save();
+                ctx.shadowColor = glowColor;
+                ctx.shadowBlur = 8;
+                ctx.beginPath();
+                ctx.ellipse(cx, cy, arc.rx, arc.ry, 0, startAngle, endAngle);
+                ctx.strokeStyle = grad;
+                ctx.lineWidth = arc.lineWidth;
+                ctx.lineCap = "round";
+                ctx.stroke();
+                ctx.restore();
+
+                // 호 위·아래 끝에 떠 있는 발광 구체(Orb)
+                const orbOffset = 7.5;
+                const orbs = [
+                    { x: topTipX - 1, y: topTipY - orbOffset },
+                    { x: botTipX - 1, y: botTipY + orbOffset }
+                ];
+
+                orbs.forEach((orb) => {
+                    ctx.save();
+                    ctx.shadowColor = glowColor;
+                    ctx.shadowBlur = 8;
+
+                    ctx.beginPath();
+                    ctx.arc(orb.x, orb.y, 3.3, 0, Math.PI * 2);
+                    ctx.fillStyle = orbColor;
+                    ctx.fill();
+
+                    ctx.lineWidth = 1;
+                    ctx.strokeStyle = "#FFFFFF";
+                    ctx.stroke();
+                    ctx.restore();
+                });
+            });
+
+            ctx.restore();
+        }
+
+        function drawPipes() {
+            for (let pipe of pipes) {
+                ctx.fillStyle = "green";
+                ctx.fillRect(pipe.x, 0, pipeWidth, pipe.topHeight);
+                ctx.fillRect(pipe.x, pipe.bottomY, pipeWidth, canvas.height - pipe.bottomY);
+
+                if (pipe.portal && !pipe.portal.used) {
+                    if (pipe.portal.type === "mirror" || pipe.portal.type === "unmirror") {
+                        drawMirrorPortal(pipe.portal);
+                    } else {
+                        drawGravityPortal(pipe.portal);
+                    }
+                }
+
+                if (pipe.coin && !pipe.coin.collected) {
+                    drawCoin(pipe.coin);
+                }
+            }
+        }
+
+        function updateHighScore() {
+            if (score > highScore) {
+                highScore = score;
+                highScoreText.textContent = highScore;
+                saveHighScore(highScore);
+            }
+        }
+
+        function movePipes() {
+            for (let pipe of pipes) {
+                pipe.x -= pipeSpeed;
+
+                if (pipe.portal) {
+                    pipe.portal.x -= pipeSpeed;
+                }
+
+                if (pipe.coin) {
+                    pipe.coin.x -= pipeSpeed;
+                }
+
+                if (!pipe.passed && pipe.x + pipeWidth < bird.x) {
+                    score++;
+                    scoreText.textContent = score;
+                    pipe.passed = true;
+                    updateHighScore();
+                }
+            }
+            for (let i = pipes.length - 1; i >= 0; i--) {
+                if (pipes[i].x + pipeWidth < 0) {
+                    pipes.splice(i, 1);
+                }
+            }
+        }
+
+        function checkCollision() {
+            for (let pipe of pipes) {
+                const birdLeft = bird.x - bird.radius;
+                const birdRight = bird.x + bird.radius;
+                const birdTop = bird.y - bird.radius;
+                const birdBottom = bird.y + bird.radius;
+
+                const pipeLeft = pipe.x;
+                const pipeRight = pipe.x + pipeWidth;
+
+                const hitTopPipe =
+                    birdRight > pipeLeft &&
+                    birdLeft < pipeRight &&
+                    birdTop < pipe.topHeight;
+
+                const hitBottomPipe =
+                    birdRight > pipeLeft &&
+                    birdLeft < pipeRight &&
+                    birdBottom > pipe.bottomY;
+
+                if (hitTopPipe || hitBottomPipe) {
+                    endGame();
+                }
+
+                // 포탈 충돌 검사
+                if (pipe.portal && !pipe.portal.used) {
+                    const p = pipe.portal;
+                    const dx = Math.abs(bird.x - p.x);
+                    const dy = Math.abs(bird.y - p.y);
+
+                    if (dx < bird.radius + p.radiusX && dy < bird.radius + p.radiusY) {
+                        p.used = true;
+
+                        if (p.type === "mirror") {
+                            isMirrored = true;  // 주황색 포탈: 좌우반전 활성화
+                        } else if (p.type === "unmirror") {
+                            isMirrored = false; // 파란색 포탈: 좌우반전 해제
+                        } else if (p.type === "invert") {
+                            bird.gravityDirection = -1; // 노란색 포탈: 중력 반전
+                        } else {
+                            bird.gravityDirection = 1;  // 하늘색 포탈: 중력 복구
+                        }
+                    }
+                }
+
+                // 코인 충돌 검사 (원형 거리 판정)
+                if (pipe.coin && !pipe.coin.collected) {
+                    const c = pipe.coin;
+                    const dist = Math.hypot(bird.x - c.x, bird.y - c.y);
+
+                    if (dist < bird.radius + c.radius) {
+                        c.collected = true;
+                        score += coinBonus;
+                        scoreText.textContent = score;
+                        updateHighScore();
+                    }
+                }
+            }
+        }
+
+        function endGame() {
+            gameOver = true;
+            updateHighScore();
+
+            ctx.fillStyle = "rgba(0, 0, 0, 0.7)";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.font = "32px Arial, sans-serif";
+            ctx.fillStyle = "white";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "alphabetic";
+            ctx.fillText("게임 오버!", canvas.width / 2, canvas.height / 2 - 40);
+            ctx.fillText("점수 : " + score, canvas.width / 2, canvas.height / 2 + 10);
+
+            ctx.font = "22px Arial, sans-serif";
+            ctx.fillStyle = "#FFE033";
+            ctx.fillText("최고 기록 : " + highScore, canvas.width / 2, canvas.height / 2 + 52);
+        }
+
+        function gameLoop() {
+            if (gameOver) return;
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 좌우반전 부드러운 스케일 보간
+            const targetScale = isMirrored ? -1 : 1;
+            mirrorScale += (targetScale - mirrorScale) * 0.15;
+            if (Math.abs(targetScale - mirrorScale) < 0.01) {
+                mirrorScale = targetScale;
+            }
+
+            if (countdown > 0) {
+                drawBird();
+                ctx.font = "80px Arial, sans-serif";
+                ctx.fillStyle = "white";
+                ctx.textAlign = "center";
+                ctx.textBaseline = "alphabetic";
+                ctx.fillText(countdown, canvas.width / 2, canvas.height / 2 + 25);
+
+                requestAnimationFrame(gameLoop);
+                return;
+            }
+
+            moveBird();
+            if (gameOver) return;
+            movePipes();
+
+            // 게임 오브젝트(새, 파이프, 포탈, 코인)에만 좌우반전 변환 적용
+            ctx.save();
+            ctx.translate(canvas.width / 2, 0);
+            ctx.scale(mirrorScale, 1);
+            ctx.translate(-canvas.width / 2, 0);
+
+            drawPipes();
+            drawBird();
+            ctx.restore();
+
+            checkCollision();
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        setInterval(createPipe, 1500);
+        startCountdown();
+        gameLoop();
+    </script>
+
+</body>
+
+</html>
